@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Builds dist/ of common, the release the bases vendor (spec/releases.md): the release library
-tools/oc_release.py, the schemas, the specification, the documentation of the reference tool,
+tools/oc_release.py, the shared code of the tools tools/oc_tools.py, the schemas, the specification,
+the documentation of the reference tools,
 VERSION and CHANGELOG.md, with their licence texts in LICENSES/, a REUSE.toml, manifest.json and SHA256SUMS written by its own oc_release.py.
 
     scripts/build            writes dist/
     scripts/build --check    rebuilds into a temporary folder and compares it with dist/
 """
 
-import json
 import shutil
 import sys
 import tempfile
@@ -17,12 +17,14 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import oc_release  # noqa: E402
+import oc_tools  # noqa: E402
 
 NAME = "openconventions/common"
 HOLDER = "2026 Open Conventions contributors"
 CODE, DOCUMENTATION = "Apache-2.0", "CC-BY-4.0"
 SOURCES = [
     "tools/oc_release.py",
+    "tools/oc_tools.py",
     *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "schemas").rglob("*.schema.json")),
     *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "spec").glob("*.md")),
     "docs/reference-tool.md",
@@ -35,11 +37,9 @@ DOCUMENTATION_PATHS = ["spec/**", "docs/**", "CHANGELOG.md"]
 def reuse_toml():
     """REUSE.toml of dist/, so the vendored release is REUSE-compliant on its own: code and
     schemas Apache-2.0, then the documentation CC-BY-4.0 (the last match wins)."""
-    lines = [f"# Licensing of the release {NAME}, written by scripts/build. Do not edit.", "version = 1"]
-    for paths, licence in (('"**"', CODE), (json.dumps(DOCUMENTATION_PATHS), DOCUMENTATION)):
-        lines += ["", "[[annotations]]", f"path = {paths}", f"SPDX-FileCopyrightText = {json.dumps(HOLDER)}",
-                  f"SPDX-License-Identifier = {json.dumps(licence)}"]
-    return "\n".join(lines) + "\n"
+    annotations = [oc_tools.reuse_annotation(paths, licence, HOLDER)
+                   for paths, licence in (("**", CODE), (DOCUMENTATION_PATHS, DOCUMENTATION))]
+    return oc_tools.reuse_toml(annotations, f"Licensing of the release {NAME}, written by scripts/build. Do not edit.")
 
 
 def build(out):
@@ -61,16 +61,11 @@ def build(out):
 
 def compare(current, rebuilt):
     """Differences of dist/ from its rebuild, file by file and byte for byte."""
-    def listing(folder):
-        return {p.relative_to(folder).as_posix(): p for p in folder.rglob("*") if p.is_file()} \
-            if folder.is_dir() else {}
-
-    old, new = listing(current), listing(rebuilt)
+    missing, stray, differing = oc_tools.compare_trees(rebuilt, current)
     return sorted(
-        [f"{rel}: missing, the rebuild has it" for rel in set(new) - set(old)]
-        + [f"{rel}: stray, the rebuild does not have it" for rel in set(old) - set(new)]
-        + [f"{rel}: differs from the rebuild" for rel in set(old) & set(new)
-           if old[rel].read_bytes() != new[rel].read_bytes()]
+        [f"{rel}: missing, the rebuild has it" for rel in missing]
+        + [f"{rel}: stray, the rebuild does not have it" for rel in stray]
+        + [f"{rel}: differs from the rebuild" for rel in differing]
     )
 
 

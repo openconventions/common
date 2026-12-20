@@ -2,8 +2,8 @@
 
 This repository is part of Open Conventions, a public, neutral standard. It holds what every base
 shares: the release and tooling contracts, the extension model, the glossary, the release library
-`tools/oc_release.py` and the manifest and findings schemas. The bases vendor its `dist/`;
-organisations do not extend it.
+`tools/oc_release.py`, the code the tools of the bases share (`tools/oc_tools.py`) and the manifest
+and findings schemas. The bases vendor its `dist/`; organisations do not extend it.
 
 ## Commands
 
@@ -24,7 +24,9 @@ Tools come from the Nix dev shell (`nix develop` or direnv).
 - Normative text uses the BCP 14 key words in capitals only where they are meant normatively.
 - Schemas under `schemas/v1/` are a contract: a breaking change needs `schemas/v2/` and a major
   version. `$id` URLs never change.
-- `tools/oc_release.py` uses the Python standard library only.
+- `tools/oc_release.py` and `tools/oc_tools.py` use the Python standard library only. Code goes
+  into `oc_tools.py` only when two or more tools of the bases share it, with its tests in
+  `tests/test_oc_tools.py`.
 - A change here reaches the bases only through a new release that they vendor; after changing
   `dist/`, vendor it again in every base (`vendir sync`) and run their gates.
 - Requirements are phrased as outcomes, not as tools; tools appear only as the reference
