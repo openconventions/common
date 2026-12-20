@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Builds dist/ of common, the release the bases vendor (spec/releases.md): the release library
+tools/oc_release.py, the schemas, the specification, VERSION and CHANGELOG.md, with their licence
+texts in LICENSES/, a REUSE.toml, manifest.json and SHA256SUMS written by its own oc_release.py.
+
+    scripts/build            writes dist/
+    scripts/build --check    rebuilds into a temporary folder and compares it with dist/
+"""
+
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import oc_release  # noqa: E402
+
+NAME = "openconventions/common"
+HOLDER = "2026 Open Conventions contributors"
+CODE, DOCUMENTATION = "Apache-2.0", "CC-BY-4.0"
+SOURCES = [
+    "tools/oc_release.py",
+    *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "schemas").rglob("*.schema.json")),
+    *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "spec").glob("*.md")),
+    "VERSION",
+    "CHANGELOG.md",
+]
+DOCUMENTATION_PATHS = ["spec/**", "CHANGELOG.md"]
+
+
+def reuse_toml():
+    """REUSE.toml of dist/, so the vendored release is REUSE-compliant on its own: code and
+    schemas Apache-2.0, then the documentation CC-BY-4.0 (the last match wins)."""
+    lines = [f"# Licensing of the release {NAME}, written by scripts/build. Do not edit.", "version = 1"]
+    for paths, licence in (('"**"', CODE), (json.dumps(DOCUMENTATION_PATHS), DOCUMENTATION)):
+        lines += ["", "[[annotations]]", f"path = {paths}", f"SPDX-FileCopyrightText = {json.dumps(HOLDER)}",
+                  f"SPDX-License-Identifier = {json.dumps(licence)}"]
+    return "\n".join(lines) + "\n"
+
+
+def build(out):
+    files = {rel: (ROOT / rel).read_bytes() for rel in SOURCES}
+    for licence in (CODE, DOCUMENTATION):
+        files[f"LICENSES/{licence}.txt"] = (ROOT / "LICENSES" / f"{licence}.txt").read_bytes()
+    files["REUSE.toml"] = reuse_toml().encode("utf-8")
+    for rel, data in files.items():
+        target = out / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(0o644)
+    for folder in [out, *(p for p in out.rglob("*") if p.is_dir())]:
+        folder.chmod(0o755)
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    oc_release.write_manifest(out, NAME, version, executable=[])
+    oc_release.write_sha256sums(out)
+
+
+def compare(current, rebuilt):
+    """Differences of dist/ from its rebuild, file by file and byte for byte."""
+    def listing(folder):
+        return {p.relative_to(folder).as_posix(): p for p in folder.rglob("*") if p.is_file()} \
+            if folder.is_dir() else {}
+
+    old, new = listing(current), listing(rebuilt)
+    return sorted(
+        [f"{rel}: missing, the rebuild has it" for rel in set(new) - set(old)]
+        + [f"{rel}: stray, the rebuild does not have it" for rel in set(old) - set(new)]
+        + [f"{rel}: differs from the rebuild" for rel in set(old) & set(new)
+           if old[rel].read_bytes() != new[rel].read_bytes()]
+    )
+
+
+def main(argv):
+    dist = ROOT / "dist"
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh = Path(tmp) / "dist"
+        build(fresh)
+        if argv[1:] == ["--check"]:
+            problems = compare(dist, fresh) + (oc_release.verify(dist) if dist.is_dir() else [])
+            for problem in problems:
+                print(f"dist/{problem}")
+            print(f"dist: {'up to date' if not problems else 'stale; run scripts/build'}")
+            return 1 if problems else 0
+        if argv[1:]:
+            print(__doc__, file=sys.stderr)
+            return 2
+        problem = oc_release.replace_problem(dist, NAME)
+        if problem:
+            print(f"build: {problem}", file=sys.stderr)
+            return 1
+        if dist.exists():
+            shutil.rmtree(dist)
+        shutil.copytree(fresh, dist)
+    problems = oc_release.verify(dist)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    print(f"build: {dist}: {NAME} {(ROOT / 'VERSION').read_text(encoding='utf-8').strip()}")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

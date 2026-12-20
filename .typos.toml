@@ -1,0 +1,3 @@
+# typos checks English text; dist/ only copies files that are checked at their source.
+[files]
+extend-exclude = ["dist/"]

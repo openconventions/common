@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Checks of this repository beyond the shared gate: the specification's examples against their
+# schemas (offline), every TOML and JSON file parses, Nix formatting, the unit tests, that dist/
+# matches a fresh build and verifies against its manifest, and that it is REUSE-compliant on its
+# own, as it is once vendored.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export PYTHONDONTWRITEBYTECODE=1
+
+python3 scripts/validate_examples.py
+nixfmt --check flake.nix
+python3 -m unittest discover -s tests -q
+scripts/build --check
+python3 tools/oc_release.py verify dist
+reuse --root dist lint --quiet
