@@ -30,6 +30,7 @@ later, as the dev shell provides.
 | [schemas/v1/manifest.schema.json](schemas/v1/manifest.schema.json) | `dist/manifest.json` of every release; the bases extend it |
 | [schemas/v1/findings.schema.json](schemas/v1/findings.schema.json) | The findings object a tool prints with `--json` |
 | [tools/oc_release.py](tools/oc_release.py) | Writes and verifies manifests and `SHA256SUMS`, refuses to replace foreign folders, writes deterministic ZIP files; Python standard library only |
+| [docs/reference-tool.md](docs/reference-tool.md) | How `oc_release.py` behaves: its command line, functions and limits |
 
 The schemas have the `$id`s `https://openconventions.github.io/common/schemas/v1/<name>`, which
 never change; a breaking change gets `schemas/v2/` and a major version.

@@ -13,7 +13,7 @@ Tools come from the Nix dev shell (`nix develop` or direnv).
   typos, JSON Schemas, the specification's examples, the unit tests and the freshness of `dist/`.
   Green before every commit.
 - `scripts/build` – rebuilds `dist/`, the release the bases vendor. Run it after changing
-  `schemas/`, `spec/`, `tools/`, `VERSION` or `CHANGELOG.md`, and commit the result.
+  `schemas/`, `spec/`, `docs/`, `tools/`, `VERSION` or `CHANGELOG.md`, and commit the result.
 
 ## Hard rules
 
@@ -28,6 +28,7 @@ Tools come from the Nix dev shell (`nix develop` or direnv).
 - A change here reaches the bases only through a new release that they vendor; after changing
   `dist/`, vendor it again in every base (`vendir sync`) and run their gates.
 - Requirements are phrased as outcomes, not as tools; tools appear only as the reference
-  implementation.
+  implementation. How the reference tool behaves (its limits, mechanics and command lines) goes into
+  `docs/reference-tool.md`, not into `spec/` (decision 0031 of the project handbook).
 - Every change goes into `CHANGELOG.md` under "Unreleased".
 - Commit, push, tag and publish only on the operator's explicit instruction.

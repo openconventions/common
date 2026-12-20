@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds dist/ of common, the release the bases vendor (spec/releases.md): the release library
-tools/oc_release.py, the schemas, the specification, VERSION and CHANGELOG.md, with their licence
-texts in LICENSES/, a REUSE.toml, manifest.json and SHA256SUMS written by its own oc_release.py.
+tools/oc_release.py, the schemas, the specification, the documentation of the reference tool,
+VERSION and CHANGELOG.md, with their licence texts in LICENSES/, a REUSE.toml, manifest.json and SHA256SUMS written by its own oc_release.py.
 
     scripts/build            writes dist/
     scripts/build --check    rebuilds into a temporary folder and compares it with dist/
@@ -25,10 +25,11 @@ SOURCES = [
     "tools/oc_release.py",
     *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "schemas").rglob("*.schema.json")),
     *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "spec").glob("*.md")),
+    "docs/reference-tool.md",
     "VERSION",
     "CHANGELOG.md",
 ]
-DOCUMENTATION_PATHS = ["spec/**", "CHANGELOG.md"]
+DOCUMENTATION_PATHS = ["spec/**", "docs/**", "CHANGELOG.md"]
 
 
 def reuse_toml():
