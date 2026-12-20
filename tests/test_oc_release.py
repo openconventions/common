@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -142,6 +143,54 @@ class ReleaseTest(unittest.TestCase):
             ["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=self.dist, capture_output=True
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_verify_refuses_symbolic_links(self):
+        self.build()
+        outside = Path(self.tmp.name) / "outside.py"
+        outside.write_text("print('foreign')\n")
+        (self.dist / "logo/a.svg").unlink()
+        (self.dist / "logo/a.svg").symlink_to(self.dist / "hook")  # same name, now a link
+        (self.dist / "tools").symlink_to(Path(self.tmp.name))      # a folder link
+        problems = oc_release.verify(self.dist)
+        self.assertEqual(problems, ["logo/a.svg: is a symbolic link; a release holds no links",
+                                    "tools: is a symbolic link; a release holds no links"])
+
+    def test_problems_name_no_folder(self):
+        self.assertEqual([p.split(":")[0] for p in oc_release.verify(self.dist)], ["no readable manifest.json"])
+        code, out, _ = self.cli("verify", self.dist)
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith(f"{self.dist}: no readable manifest.json: "), out)
+        self.assertNotIn(f"{self.dist}: {self.dist}", out)
+
+    def cli(self, *args):
+        tool = Path(__file__).resolve().parent.parent / "tools" / "oc_release.py"
+        result = subprocess.run([sys.executable, str(tool), *map(str, args)], capture_output=True, text=True)
+        return result.returncode, result.stdout, result.stderr
+
+    def test_command_line_help_and_usage_errors(self):
+        for flag in ("--help", "-h"):
+            code, out, _ = self.cli(flag)
+            self.assertEqual(code, 0)
+            self.assertIn("verify <dist> [<dist> ...]", out)
+        for args in ((), ("verify",), ("verify", "--json", self.dist), ("unknown", self.dist)):
+            code, out, err = self.cli(*args)
+            self.assertEqual((code, out), (2, ""), args)
+            self.assertIn("wrong command line", err)
+            self.assertIn("verify <dist>", err)
+
+    def test_verify_takes_several_folders(self):
+        self.build()
+        other = Path(self.tmp.name) / "other"
+        shutil.copytree(self.dist, other)
+        code, out, _ = self.cli("verify", self.dist, other)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [f"verify: {self.dist}: ok", f"verify: {other}: ok"])
+        (other / "logo/a.svg").write_text("<svg changed/>\n")
+        code, out, _ = self.cli("verify", self.dist, other)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{other}: logo/a.svg: content differs from the manifest", out)
+        self.assertIn(f"verify: {self.dist}: ok", out)
+        self.assertIn(f"verify: {other}: 2 problem(s)", out)
 
     def test_zip_is_deterministic_and_contains_exactly_dist(self):
         self.build()
