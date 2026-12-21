@@ -171,12 +171,13 @@ class ReleaseTest(unittest.TestCase):
         for flag in ("--help", "-h"):
             code, out, _ = self.cli(flag)
             self.assertEqual(code, 0)
-            self.assertIn("verify <dist> [<dist> ...]", out)
-        for args in ((), ("verify",), ("verify", "--json", self.dist), ("unknown", self.dist)):
+            self.assertIn("verify [--vendir <vendir.yml>] <dist> [<dist> ...]", out)
+        for args in ((), ("verify",), ("verify", "--json", self.dist), ("verify", "--vendir", self.dist),
+                     ("unknown", self.dist)):
             code, out, err = self.cli(*args)
             self.assertEqual((code, out), (2, ""), args)
             self.assertIn("wrong command line", err)
-            self.assertIn("verify <dist>", err)
+            self.assertIn("verify [--vendir <vendir.yml>] <dist>", err)
 
     def test_verify_takes_several_folders(self):
         self.build()
@@ -191,6 +192,110 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(f"{other}: logo/a.svg: content differs from the manifest", out)
         self.assertIn(f"verify: {self.dist}: ok", out)
         self.assertIn(f"verify: {other}: 2 problem(s)", out)
+
+    def test_glob_patterns_of_vendir(self):
+        match = oc_release.glob_match
+        self.assertTrue(match("dist/**/*", "dist/a"))
+        self.assertTrue(match("dist/**/*", "dist/a/b/c.svg"))
+        self.assertFalse(match("dist/**/*", "src/a"))
+        self.assertTrue(match("dist/logo/*.svg", "dist/logo/a.svg"))
+        self.assertFalse(match("dist/logo/*.svg", "dist/logo/x/a.svg"))
+        self.assertTrue(match("dist/**/a.svg", "dist/a.svg"))
+        self.assertTrue(match("dist/{manifest.json,LICENSES/**}", "dist/LICENSES/CC0-1.0.txt"))
+        self.assertTrue(match("dist/a-[0-9].png", "dist/a-2.png"))
+        self.assertFalse(match("dist/a-[!0-9].png", "dist/a-2.png"))
+        self.assertFalse(match("dist/a?svg", "dist/a/svg"))
+
+    def subset(self, keep):
+        """The release with only the files keep (and the manifest) left, as includePaths would vendor it."""
+        self.build()
+        for path in list(self.dist.rglob("*")):
+            rel = path.relative_to(self.dist).as_posix()
+            if path.is_file() and rel not in keep and rel != "manifest.json":
+                path.unlink()
+
+    def test_a_subset_verifies_against_its_selection(self):
+        self.subset({"logo/a.svg", "SHA256SUMS"})
+        include = ["dist/manifest.json", "dist/SHA256SUMS", "dist/logo/*.svg"]
+        self.assertEqual(oc_release.verify(self.dist, include, root="dist"), [])
+        self.assertIn("hook: listed but missing", oc_release.verify(self.dist))  # in full, it is incomplete
+        # A selected file that is missing, a pattern that selects nothing, a stray and a changed file count.
+        problems = oc_release.verify(self.dist, [*include, "dist/logo/*.png", "dist/fonts/**"], root="dist")
+        self.assertEqual(problems, ["logo/a-2.png: listed but missing",
+                                    "the pattern 'dist/fonts/**' of includePaths selects no file of the release"])
+        (self.dist / "logo/b.svg").write_text("<svg/>\n")
+        (self.dist / "logo/a.svg").write_text("<svg changed/>\n")
+        problems = oc_release.verify(self.dist, include, root="dist")
+        self.assertIn("logo/b.svg: present but not listed", problems)
+        self.assertIn("logo/a.svg: content differs from the manifest", problems)
+        self.assertIn("SHA256SUMS: does not match the files of the release", problems)
+
+    def test_a_subset_by_exclusion_and_its_executable_files(self):
+        self.subset({"logo/a.svg", "logo/a-2.png"})
+        self.assertEqual(oc_release.verify(self.dist, exclude=["hook", "SHA256SUMS"]), [])
+        self.assertEqual(oc_release.verify(self.dist, exclude=["SHA256SUMS"]),
+                         ["hook: listed but missing", "hook: must be executable"])
+
+    def test_a_pattern_that_is_not_valid_is_a_problem(self):
+        self.subset({"logo/a.svg"})
+        self.assertEqual(oc_release.verify(self.dist, ["dist/[z-a].svg"], root="dist"),
+                         ["the pattern 'dist/[z-a].svg' is not valid: bad character range z-a at position 6"])
+        self.assertTrue(oc_release.verify(self.dist, exclude=["[]a]"])[0].startswith("the pattern '[]a]' is not valid"))
+        vendir = self.write_vendir(self.VENDIR.replace("dist/logo/*.svg", "dist/logo/[z-a]"))
+        code, out, _ = self.cli("verify", "--vendir", vendir, self.dist)
+        self.assertEqual(code, 1)
+        self.assertIn("is not valid", out)
+
+    def write_vendir(self, text):
+        vendir = Path(self.tmp.name) / "vendir.yml"
+        vendir.write_text(text)
+        return vendir
+
+    VENDIR = """# Vendored releases.
+apiVersion: vendir.k14s.io/v1alpha1
+kind: Config
+directories:
+  - path: .
+    contents:
+      - path: dist # the brand, in part
+        git:
+          url: "https://git.example.com/example-co/brand.git"
+          ref: v1.0.0
+        includePaths:
+          - dist/manifest.json
+          - 'dist/logo/*.svg'
+        newRootPath: dist
+      - path: other
+        directory:
+          path: ../other/dist
+"""
+
+    def test_vendir_contents_are_read_in_the_block_form(self):
+        contents = oc_release.vendir_contents(self.write_vendir(self.VENDIR))
+        self.assertEqual(contents, [
+            {"folder": "dist", "source": "git", "url": "https://git.example.com/example-co/brand.git",
+             "include": ["dist/manifest.json", "dist/logo/*.svg"], "exclude": [], "root": "dist"},
+            {"folder": "other", "source": "directory", "url": None, "include": [], "exclude": [], "root": ""},
+        ])
+        for unread in ("directories: [{path: external}]\n", "a: &x 1\nb: *x\n", "a: |\n  text\n",
+                       "directories:\n\t- path: x\n", "a: 1\na: 2\n"):
+            self.assertIsNone(oc_release.vendir_contents(self.write_vendir(unread)), unread)
+        self.assertIsNone(oc_release.vendir_contents(Path(self.tmp.name) / "missing.yml"))
+
+    def test_verify_reads_the_selection_from_vendir(self):
+        self.subset({"logo/a.svg"})
+        vendir = self.write_vendir(self.VENDIR)
+        self.assertEqual(oc_release.vendir_selection(vendir, self.dist),
+                         (["dist/manifest.json", "dist/logo/*.svg"], [], "dist"))
+        self.assertIsNone(oc_release.vendir_selection(vendir, Path(self.tmp.name) / "elsewhere"))
+        code, out, _ = self.cli("verify", "--vendir", vendir, self.dist)
+        self.assertEqual((code, out), (0, f"verify: {self.dist}: ok\n"))
+        code, out, _ = self.cli("verify", self.dist)  # without vendir.yml: in full
+        self.assertEqual(code, 1)
+        self.assertIn("hook: listed but missing", out)
+        # vendir.yml that cannot be read, or names no such folder: the folder is verified in full.
+        code, out, _ = self.cli("verify", "--vendir", self.write_vendir("directories: [x]\n"), self.dist)
+        self.assertEqual(code, 1)
 
     def test_zip_is_deterministic_and_contains_exactly_dist(self):
         self.build()
