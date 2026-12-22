@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds dist/ of common, the release the bases vendor (spec/releases.md): the release library
-tools/oc_release.py, the shared code of the tools tools/oc_tools.py, the schemas, the specification,
-the documentation of the reference tools,
+tools/oc_release.py, the shared code of the tools tools/oc_tools.py, the release tool
+tools/oc_publish.py, the schemas, the specification, the documentation of the reference tools,
 VERSION and CHANGELOG.md, with their licence texts in LICENSES/, a REUSE.toml, manifest.json and SHA256SUMS written by its own oc_release.py.
 
     scripts/build            writes dist/
@@ -23,6 +23,7 @@ NAME = "openconventions/common"
 HOLDER = "2026 Open Conventions contributors"
 CODE, DOCUMENTATION = "Apache-2.0", "CC-BY-4.0"
 SOURCES = [
+    "tools/oc_publish.py",
     "tools/oc_release.py",
     "tools/oc_tools.py",
     *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "schemas").rglob("*.schema.json")),

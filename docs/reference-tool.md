@@ -1,4 +1,4 @@
-# 🧰 The reference tools: oc_release.py and oc_tools.py
+# 🧰 The reference tools: oc_release.py, oc_publish.py and oc_tools.py
 
 `tools/oc_release.py` is the reference tool of the [release contract](../spec/releases.md)
 and of the exit codes of the [tooling contract](../spec/tooling.md). It uses the Python standard
@@ -44,6 +44,45 @@ python3 oc_release.py --help
 | `replace_problem(out, name)` | Says why a build may not replace the folder `out` with a release called `name`, or nothing when it may: a missing or empty folder and an earlier release of the same name may be replaced; a symbolic link, a file, a foreign release and a folder of other files are refused. |
 | `deterministic_zip(dist, out, top)` | Packs exactly the files of `dist` below one top folder, sorted by path, with the fixed date 1980-01-01 and the modes `0755` for executable files and `0644` for the others. |
 | `SEMVER` | A regular expression for a version `X.Y.Z[-pre-release]` without leading zeros. |
+
+## 📦 Making a release: oc_publish.py
+
+`tools/oc_publish.py` makes the release of a repository whose `dist/` follows the contract, such as
+a brand or a design system. brand-base and design-system-base ship it in `tools/`, and their `init`
+writes `scripts/release`, a short script that calls it. It needs Git and, only for `--publish`, the
+GitHub CLI `gh`.
+
+```sh
+scripts/release --dry-run    # check everything, write the notes and the ZIP; no tag
+scripts/release              # also create the signed tag; nothing is pushed
+scripts/release --publish    # also push the tag and create the GitHub release
+```
+
+1. It refuses a working tree with uncommitted changes, a `VERSION` without its section in
+   `CHANGELOG.md`, a `dist/` that does not verify, holds another version or is not in Git, and a tag
+   that marks another commit or that only `origin` has; it says how to go on.
+2. It runs the check gate: `scripts/check`, or the command after `--gate`, such as
+   `--gate "nix flake check"`. The gate does not see `GH_TOKEN` and `GITHUB_TOKEN`.
+3. It writes the notes, the section of the version, and the ZIP of `dist/` (`deterministic_zip`)
+   into `release/`, which ignores itself in Git.
+4. It creates the tag `v<VERSION>` with `git tag -s`. An annotated tag that already marks `HEAD` is
+   used as it is, so CI can run `--publish` for a tag that a person signed and pushed.
+
+`--publish` works only for a commit on the main branch of `origin`, and the release goes to the
+GitHub repository of `origin`, whatever other remotes there are. It does what is missing: push the
+tag, create the release, upload the ZIP or publish a draft. So the same command completes a run that
+broke off. It never moves a tag and never replaces a published file. A CI job for a pushed tag needs
+the full history (`fetch-depth: 0`) and the annotated tag. Without GitHub, push the tag and upload the
+two files of `release/` by hand. The exit codes are those of the tooling contract; there is no
+`--json`.
+
+An existing repository copies this script to `scripts/release`, with its own base and title:
+
+```sh
+#!/bin/sh
+cd "$(dirname "$0")/.." || exit 1
+exec python3 -B external/brand-base/tools/oc_publish.py . --title "Example Co" "$@"
+```
 
 ## 📱 Platform differences
 
