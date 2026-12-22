@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -128,12 +129,21 @@ class PublishTest(unittest.TestCase):
     def tags(self, folder):
         return self.git("tag", "--list", cwd=folder)
 
+    def test_the_tool_leaves_no_bytecode_in_its_own_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("oc_publish.py", "oc_release.py", "oc_tools.py"):
+                shutil.copy(ROOT / "tools" / name, folder)
+            environment = {key: value for key, value in os.environ.items() if key != "PYTHONDONTWRITEBYTECODE"}
+            subprocess.run([sys.executable, f"{folder}/oc_publish.py", "--help"], env=environment, check=True,
+                           capture_output=True)
+            self.assertFalse((Path(folder) / "__pycache__").exists())
+
     def test_a_dry_run_writes_files_and_creates_no_tag(self):
         code, out = self.publish("--dry-run")
         self.assertEqual(code, 0, out)
         self.assertIn("gate token=\n", out)  # the gate sees no token
         self.assertEqual(self.tags(self.repo), "")
-        self.assertIn("see [the logo]", (self.repo / "release/example-co-brand-v1.0.0.md").read_text())
+        self.assertIn("see [the logo]", (self.repo / "release/example-co-brand-v1.0.0-notes.txt").read_text())
         with zipfile.ZipFile(self.repo / "release/example-co-brand-v1.0.0.zip") as archive:
             self.assertEqual(archive.namelist(), ["example-co-brand-v1.0.0/logo.svg", "example-co-brand-v1.0.0/manifest.json"])
         self.assertEqual(self.git("status", "--porcelain"), "")  # release/ ignores itself

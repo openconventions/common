@@ -159,6 +159,11 @@ class VersionTest(unittest.TestCase):
         self.assertIsNone(oc_tools.version_tuple("1.2"))
         self.assertLess(oc_tools.version_key("1.0.0-rc.1"), oc_tools.version_key("1.0.0"))
         self.assertLess(oc_tools.version_key("0.9.0"), oc_tools.version_key("0.10.0"))
+        order = ["1.0.0-1", "1.0.0-2", "1.0.0-10", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0"]
+        self.assertEqual(sorted(reversed(order), key=oc_tools.version_key), order)
+        for wrong in ("1.0.0-01", "1.0.0-..", "1.0.0-", "1.0.0-rc.01", "1.0.0-a..b"):
+            self.assertFalse(oc_tools.is_version(wrong), wrong)
+        self.assertTrue(oc_tools.is_version("1.0.0-0a.x-y"))
         with self.assertRaises(ValueError):
             oc_tools.version_key("1.0")
         self.assertTrue(oc_tools.breaking("0.1.0", "0.2.0"))

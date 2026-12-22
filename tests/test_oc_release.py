@@ -308,7 +308,7 @@ directories:
         vendir = self.write_vendir(whole.replace("ref: v1.0.0", "ref: v1.1.0"))
         code, out, _ = self.cli("verify", "--vendir", vendir, self.dist)
         self.assertEqual(code, 1)
-        self.assertIn("vendir.yml names v1.1.0, but the folder holds version 1.0.0; run vendir sync", out)
+        self.assertIn("vendir.yml names v1.1.0, but the folder holds version 1.0.0; update the folder", out)
         for ref in ("origin/main", "vnext", "0123abc"):  # no version tag: nothing to compare
             vendir = self.write_vendir(whole.replace("ref: v1.0.0", f"ref: {ref}"))
             self.assertIsNone(oc_release.vendir_ref_problem(vendir, self.dist))
@@ -328,6 +328,17 @@ directories:
         # vendir.yml that cannot be read, or names no such folder: the folder is verified in full.
         code, out, _ = self.cli("verify", "--vendir", self.write_vendir("directories: [x]\n"), self.dist)
         self.assertEqual(code, 1)
+        self.assertIn("vendir.yml: warning: not in the plain block form", out)
+
+    def test_verify_says_when_it_cannot_compare_the_tag(self):
+        self.build()
+        flow = "directories:\n  - path: .\n    contents:\n      - path: dist\n        git: {url: x, ref: v9.9.9}\n"
+        code, out, _ = self.cli("verify", "--vendir", self.write_vendir(flow), self.dist)
+        self.assertEqual(code, 0)
+        self.assertIn("warning: not in the plain block form", out)
+        code, out, _ = self.cli("verify", "--vendir", Path(self.tmp.name) / "none.yml", self.dist)
+        self.assertEqual(code, 1)
+        self.assertIn("none.yml: does not exist", out)
 
     def test_zip_is_deterministic_and_contains_exactly_dist(self):
         self.build()
