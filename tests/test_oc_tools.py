@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -89,6 +90,20 @@ class FilesTest(unittest.TestCase):
         (self.root / "manifest.json").write_text('{"version": "2.0.0"}')
         self.assertEqual(oc_tools.release_version(self.root), "2.0.0")
         self.assertEqual(oc_tools.read_json(self.root / "manifest.json"), {"version": "2.0.0"})
+
+    def test_gitattributes_keep_the_bytes_of_releases_and_licence_texts(self):
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True).stdout
+        git("init", "-q")
+        (self.root / ".gitattributes").write_text(oc_tools.GITATTRIBUTES)
+        for name in ("external/brand/LICENSES/OFL-1.1.txt", "dist/fonts/OFL-1.1.txt", "LICENSES/OFL-1.1.txt",
+                     "src/fonts/OFL-1.1.txt", "notes.txt"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(b"text\r\n")
+        git("add", ".")
+        for name in git("ls-files").decode().split():
+            if name.endswith(".txt"):
+                self.assertEqual(git("show", f":{name}"), b"text\n" if name == "notes.txt" else b"text\r\n", name)
 
     def test_compare_trees(self):
         for folder, files in (("new", {"same": "x", "changed": "1", "only-new": ""}),

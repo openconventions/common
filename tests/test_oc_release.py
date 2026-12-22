@@ -86,10 +86,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("executable entry '../../outside' is not a file", problems)
         del manifest["executable"]
         (self.dist / "manifest.json").write_text(json.dumps(manifest))
-        self.assertIn("executable is missing", "\n".join(oc_release.verify(self.dist)))
+        self.assertNotIn("executable", "\n".join(oc_release.verify(self.dist)))
+        manifest["executable"] = "hook"
+        (self.dist / "manifest.json").write_text(json.dumps(manifest))
+        self.assertIn("executable is not a list", "\n".join(oc_release.verify(self.dist)))
         self.build()
         (self.dist / "SHA256SUMS").write_text("0  hook\n")
         self.assertEqual(oc_release.verify(self.dist), ["SHA256SUMS: does not match the files of the release"])
+
+    def test_a_release_from_before_the_contract_verifies_with_a_warning_and_every_hash(self):
+        self.build()
+        self.assertEqual(oc_release.advice(self.dist), [])
+        manifest = json.loads((self.dist / "manifest.json").read_text())
+        del manifest["executable"]
+        (self.dist / "manifest.json").write_text(json.dumps(manifest))
+        (self.dist / "SHA256SUMS").unlink()
+        self.assertEqual(oc_release.verify(self.dist), [])
+        self.assertIn("no list of executable files", oc_release.advice(self.dist)[0])
+        (self.dist / "hook").write_text("changed")
+        self.assertEqual(oc_release.verify(self.dist), ["hook: content differs from the manifest"])
 
     def test_verify_skips_the_executable_bit_where_the_file_system_has_none(self):
         self.build()
@@ -273,14 +288,31 @@ directories:
     def test_vendir_contents_are_read_in_the_block_form(self):
         contents = oc_release.vendir_contents(self.write_vendir(self.VENDIR))
         self.assertEqual(contents, [
-            {"folder": "dist", "source": "git", "url": "https://git.example.com/example-co/brand.git",
+            {"folder": "dist", "source": "git", "url": "https://git.example.com/example-co/brand.git", "ref": "v1.0.0",
              "include": ["dist/manifest.json", "dist/logo/*.svg"], "exclude": [], "root": "dist"},
-            {"folder": "other", "source": "directory", "url": None, "include": [], "exclude": [], "root": ""},
+            {"folder": "other", "source": "directory", "url": None, "ref": None, "include": [], "exclude": [], "root": ""},
         ])
         for unread in ("directories: [{path: external}]\n", "a: &x 1\nb: *x\n", "a: |\n  text\n",
                        "directories:\n\t- path: x\n", "a: 1\na: 2\n"):
             self.assertIsNone(oc_release.vendir_contents(self.write_vendir(unread)), unread)
         self.assertIsNone(oc_release.vendir_contents(Path(self.tmp.name) / "missing.yml"))
+
+        lists = self.VENDIR.replace("        newRootPath: dist\n", "        legalPaths: []\n        newRootPath: dist\n")
+        self.assertEqual(oc_release.vendir_contents(self.write_vendir(lists)), contents)
+
+    def test_a_tag_without_vendir_sync_is_a_problem(self):
+        self.build()
+        whole = self.VENDIR.replace("        includePaths:\n          - dist/manifest.json\n"
+                                    "          - 'dist/logo/*.svg'\n", "")
+        self.assertIsNone(oc_release.vendir_ref_problem(self.write_vendir(whole), self.dist))
+        vendir = self.write_vendir(whole.replace("ref: v1.0.0", "ref: v1.1.0"))
+        code, out, _ = self.cli("verify", "--vendir", vendir, self.dist)
+        self.assertEqual(code, 1)
+        self.assertIn("vendir.yml names v1.1.0, but the folder holds version 1.0.0; run vendir sync", out)
+        for ref in ("origin/main", "vnext", "0123abc"):  # no version tag: nothing to compare
+            vendir = self.write_vendir(whole.replace("ref: v1.0.0", f"ref: {ref}"))
+            self.assertIsNone(oc_release.vendir_ref_problem(vendir, self.dist))
+        self.assertIsNone(oc_release.vendir_ref_problem(vendir, Path(self.tmp.name) / "elsewhere"))
 
     def test_verify_reads_the_selection_from_vendir(self):
         self.subset({"logo/a.svg"})
