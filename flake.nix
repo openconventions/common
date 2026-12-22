@@ -19,7 +19,10 @@
           packages = [
             pkgs.git
             pkgs.gh
-            (pkgs.python3.withPackages (ps: [ ps.jsonschema ]))
+            (pkgs.python3.withPackages (ps: [
+              ps.jsonschema
+              ps.pyyaml
+            ]))
             # Vendoring the logo from the release of brand (vendir sync)
             pkgs.vendir
             # The check gate (scripts/check)
