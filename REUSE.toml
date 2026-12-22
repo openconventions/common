@@ -26,6 +26,8 @@ path = [
   ".markdownlint-cli2.yaml",
   ".editorconfig-checker.json",
   ".typos.toml",
+  "repository.toml",
+  ".github/**",
   ".claude/**",
   "REUSE.toml",
 ]

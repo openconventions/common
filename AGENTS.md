@@ -6,6 +6,13 @@ shares: the release and tooling contracts, the extension model, the glossary, th
 makes a release (`tools/oc_publish.py`) and the manifest and findings schemas. The bases vendor its
 `dist/`; organisations do not extend it.
 
+Read `.agents/handbook.md` first: it is the handbook of the project, vendored in
+`external/handbook/`. Before you change a convention, read the
+[roadmap](https://github.com/openconventions/handbook/blob/main/docs/roadmap.md) and the
+[decisions](https://github.com/openconventions/handbook/blob/main/docs/decisions/README.md) too.
+
+@.agents/handbook.md
+
 ## Commands
 
 Tools come from the Nix dev shell (`nix develop` or direnv).
@@ -18,10 +25,6 @@ Tools come from the Nix dev shell (`nix develop` or direnv).
 
 ## Hard rules
 
-- Everything is written in English.
-- Never name a real organisation, person or customer anywhere in this repository; examples use
-  fictional names such as "Example Co" and reserved domains (`example.com`). Open standards,
-  platforms and reference tools may be named.
 - Normative text uses the BCP 14 key words in capitals only where they are meant normatively.
 - Schemas under `schemas/v1/` are a contract: a breaking change needs `schemas/v2/` and a major
   version. `$id` URLs never change.
@@ -30,12 +33,11 @@ Tools come from the Nix dev shell (`nix develop` or direnv).
   `tests/test_oc_tools.py`.
 - A change here reaches the bases only through a new release that they vendor; after changing
   `dist/`, vendor it again in every base (`vendir sync`) and run their gates.
-- Requirements are phrased as outcomes, not as tools; tools appear only as the reference
-  implementation. How the reference tool behaves (its limits, mechanics and command lines) goes into
+- How the reference tool behaves (its limits, mechanics and command lines) goes into
   `docs/reference-tool.md`, not into `spec/` (decision 0031 of the project handbook).
-- The pages for people follow
-  [the look of our pages](https://github.com/openconventions/handbook/blob/main/docs/look.md):
-  the head of a README, its sections and the emojis. `vendir sync` copies the logo from a release of
-  `brand` into `external/brand/`; never edit it. It stays out of `dist/`.
-- Every change goes into `CHANGELOG.md` under "Unreleased".
-- Commit, push, tag and publish only on the operator's explicit instruction.
+- `vendir sync` copies the logo from a release of `brand` into `external/brand/`, only for the pages
+  for people; it stays out of `dist/`.
+
+## Deviations from the handbook
+
+Deviations of this repository are in `repository.toml`.
