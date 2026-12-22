@@ -20,6 +20,8 @@
             pkgs.git
             pkgs.gh
             (pkgs.python3.withPackages (ps: [ ps.jsonschema ]))
+            # Vendoring the logo from the release of brand (vendir sync)
+            pkgs.vendir
             # The check gate (scripts/check)
             pkgs.reuse
             pkgs.editorconfig-checker

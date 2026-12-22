@@ -1,4 +1,4 @@
-# The reference tools: oc_release.py and oc_tools.py
+# 🧰 The reference tools: oc_release.py and oc_tools.py
 
 `tools/oc_release.py` is the reference tool of the [release contract](../spec/releases.md)
 and of the exit codes of the [tooling contract](../spec/tooling.md). It uses the Python standard
@@ -6,7 +6,7 @@ library only, so every base ships it in `tools/` of its release and a vendored b
 This document describes how it behaves; what a release must be is in the specification, and
 another implementation may differ wherever this document goes beyond it.
 
-## Command line
+## 💻 Command line
 
 ```sh
 python3 oc_release.py verify [--vendir <vendir.yml>] <dist> [<dist> ...]
@@ -31,7 +31,7 @@ python3 oc_release.py --help
 - `zip` writes the archive of a release, see below, and prints its path.
 - Output is UTF-8 on every system; files are written with the permissions of the umask `022`.
 
-## Library
+## 🧰 Library
 
 | Function | What it does |
 | --- | --- |
@@ -45,14 +45,14 @@ python3 oc_release.py --help
 | `deterministic_zip(dist, out, top)` | Packs exactly the files of `dist` below one top folder, sorted by path, with the fixed date 1980-01-01 and the modes `0755` for executable files and `0644` for the others. |
 | `SEMVER` | A regular expression for a version `X.Y.Z[-pre-release]` without leading zeros. |
 
-## Platform differences
+## 📱 Platform differences
 
 - Text files are written with `\n` line endings on every system, so the hashes are the same
   everywhere.
 - On Windows, which has no executable bit, `verify` checks only that every file under
   `executable` is a file of the release.
 
-## Shared code of the tools: oc_tools.py
+## 🧰 Shared code of the tools: oc_tools.py
 
 `tools/oc_tools.py` holds the code that two or more tools of the bases (`handbook.py`, `brand.py`,
 `ds.py`) share, so that they read and write findings, `REUSE.toml`, versions and contrast in one way.

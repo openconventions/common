@@ -4,8 +4,8 @@
   "executable": [],
   "files": {
     "CHANGELOG.md": {
-      "sha256": "f18d6dbe31b5718db09961fb464017271360f434d55f14d43a4763e684bc8c04",
-      "bytes": 4526
+      "sha256": "e285b0c1b791e0f63250163cbc560ba805129225e0eb3efe973a768ed5038950",
+      "bytes": 5117
     },
     "LICENSES/Apache-2.0.txt": {
       "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
@@ -24,8 +24,8 @@
       "bytes": 6
     },
     "docs/reference-tool.md": {
-      "sha256": "de3e124a8c288f202aaa991442813f2f82f12a6e39aaf3320a216b2ef44926ad",
-      "bytes": 9130
+      "sha256": "1088a84588c1d55e02d3402428d17313300f07f78333df49969f3b2e69b99f1a",
+      "bytes": 9155
     },
     "schemas/v1/findings.schema.json": {
       "sha256": "9fe42c5d08180ebf671236055687301d38c76f9c9ff7055792930dd46bb11304",

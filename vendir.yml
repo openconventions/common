@@ -1,0 +1,20 @@
+# Vendored releases: the project's own brand, pinned to its tag.
+apiVersion: vendir.k14s.io/v1alpha1
+kind: Config
+directories:
+  - path: external
+    contents:
+      # The project's own logo, only for the pages for people. It is no part of a release of this
+      # repository, so that brand can keep building on the bases.
+      - path: brand
+        git:
+          url: https://github.com/openconventions/brand.git
+          ref: v1.0.0
+        legalPaths: []
+        includePaths:
+          - dist/manifest.json
+          - dist/REUSE.toml
+          - dist/LICENSES/*
+          - dist/logo/svg/open-conventions-logo-horizontal-color-on-light.svg
+          - dist/logo/svg/open-conventions-logo-horizontal-color-on-dark.svg
+        newRootPath: dist

@@ -7,6 +7,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export PYTHONDONTWRITEBYTECODE=1
 
+# The vendored logo, only for the pages for people, is unchanged.
+python3 tools/oc_release.py verify --vendir vendir.yml external/brand
+
 python3 scripts/validate_examples.py
 nixfmt --check flake.nix
 python3 -m unittest discover -s tests -q
