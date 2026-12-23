@@ -290,7 +290,14 @@ class PublishTest(unittest.TestCase):
         self.write(".gitignore", "dist/\n")
         self.git("rm", "-r", "--quiet", "--cached", "dist")
         self.commit()
-        self.refused("dist/manifest.json is not in the commit")
+        self.refused("are not in the commit, such as dist/")
+
+    def test_one_ignored_file_of_dist_is_enough_to_refuse(self):
+        self.write("dist/build/notes.txt", "x")
+        oc_release.write_manifest(self.repo / "dist", "example-co/brand", "1.0.0")
+        self.write(".gitignore", "build/\n")
+        self.commit()
+        self.refused("1 file(s) of dist/ are not in the commit, such as dist/build/notes.txt")
 
     def test_an_own_gitignore_in_release_stays(self):
         self.write("release/.gitignore", "*.zip\n*.md\n")
