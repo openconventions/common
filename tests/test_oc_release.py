@@ -161,6 +161,8 @@ class ReleaseTest(unittest.TestCase):
         # A list in another order, as an earlier version wrote it on Windows, is right too.
         (self.dist / "SHA256SUMS").write_text("\n".join(reversed(sums.splitlines())) + "\n")
         self.assertEqual(oc_release.verify(self.dist), [])
+        (self.dist / "SHA256SUMS").write_bytes(b"\xff\xfe")
+        self.assertEqual(oc_release.verify(self.dist), ["SHA256SUMS: does not match the files of the release"])
         for wrong in (sums + sums.splitlines()[0] + "\n", sums.partition("\n")[2], sums + "0\n"):
             (self.dist / "SHA256SUMS").write_text(wrong)
             self.assertEqual(oc_release.verify(self.dist), ["SHA256SUMS: does not match the files of the release"])
@@ -189,7 +191,22 @@ class ReleaseTest(unittest.TestCase):
         (self.dist / "manifest.json").unlink()
         os.mkfifo(self.dist / "manifest.json")
         self.assertEqual(oc_release.verify(self.dist), ["no readable manifest.json: it is no regular file"])
+        vendir = self.write_vendir(self.VENDIR)
+        (self.dist / "manifest.json").unlink()
+        (self.dist / "manifest.json").symlink_to(self.dist / "pipe")
+        self.assertEqual(oc_release.verify(self.dist), ["no readable manifest.json: it is no regular file"])
+        self.assertIsNone(oc_release.vendir_ref_problem(vendir, self.dist))
+        self.assertEqual(oc_release.advice(self.dist), [])
+        self.assertIn("holds no release", oc_release.replace_problem(self.dist, "example-co/brand"))
         self.assertIsNone(oc_release.vendir_contents(self.dist / "pipe"))
+
+    def test_deep_nesting_is_a_problem_and_no_crash(self):
+        self.build()
+        (self.dist / "manifest.json").write_text("[" * 100000)
+        self.assertEqual(len(oc_release.verify(self.dist)), 1)
+        self.assertIn("no readable manifest.json", oc_release.verify(self.dist)[0])
+        nested = "".join("  " * depth + "a:\n" for depth in range(3000))
+        self.assertIsNone(oc_release.vendir_contents(self.write_vendir(nested)))
 
     def test_replace_problem(self):
         self.assertIsNone(oc_release.replace_problem(self.dist.parent / "new", "example-co/brand"))
@@ -279,6 +296,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(match("dist/\\*", "dist/*") and not match("dist/\\*", "dist/a"))
         for path, found in (("a.png", True), ("a.svg", True), ("a.webp", True), ("a.pdf", False)):
             self.assertEqual(match("*.{png,{svg,webp}}", path), found, path)
+        for pattern in ("./dist/**/*", "/dist/**", "dist//a.svg", "dist/**/"):  # vendir joins it to a folder
+            self.assertTrue(match(pattern, "dist/a.svg"), pattern)
+        self.assertFalse(match("dist/{**/*.svg,x}", "dist/a/b/c.svg"))  # out of braces, ** is a *
+        self.assertTrue(match("dist/{**/*.svg,x}", "dist/a/c.svg"))
+        self.assertTrue(match("**/" * 40 + "a", "/".join("b" * 30) + "/a"))
+        with self.assertRaisesRegex(re.error, "too many alternatives"):
+            match("{a,b}" * 40, "a")
         for pattern in ("a{b", "a[b", "a[]", "a[-b]", "a[b-]", "a\\"):
             with self.assertRaises(re.error, msg=pattern):
                 match(pattern, "a")
@@ -369,6 +393,15 @@ directories:
         contents = oc_release.vendir_contents(self.write_vendir(text))
         self.assertEqual([(c["folder"], c["include"], c["exclude"], c["root"]) for c in contents],
                          [("external/it's", [], [], "a # b"), ('external/x " # y', ["it's # x", "a#b"], [], "")])
+
+    def test_a_comment_right_after_a_key_is_no_value(self):
+        text = self.VENDIR.replace("git:", "git: # the source").replace("includePaths:", "includePaths: # only the logo")
+        text = text.replace("directories:", "directories: # all").replace("newRootPath: dist", "newRootPath: # none")
+        contents = oc_release.vendir_contents(self.write_vendir(text))
+        self.assertEqual((contents[0]["ref"], contents[0]["include"], contents[0]["root"]),
+                         ("v1.0.0", ["dist/manifest.json", "dist/logo/*.svg"], ""))
+        lists = "directories:\n- # one\n  path: external\n  contents:\n  - path: brand # two\n    git:\n      ref: v1.0.0\n"
+        self.assertEqual(oc_release.vendir_contents(self.write_vendir(lists))[0]["folder"], "external/brand")
 
     def test_a_tag_without_vendir_sync_is_a_problem(self):
         self.build()

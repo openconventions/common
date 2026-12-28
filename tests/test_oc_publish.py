@@ -371,6 +371,21 @@ class PublishTest(unittest.TestCase):
         self.git("commit", "--quiet", "-m", "fix: x")
         self.assertEqual(self.publish("--dry-run")[0], 0)
 
+    def test_what_git_was_told_to_overlook_is_refused(self):
+        self.write("VERSION", "1.1.0\n")
+        self.write("CHANGELOG.md", CHANGELOG.replace("1.0.0", "1.1.0"))
+        self.git("update-index", "--assume-unchanged", "dist/manifest.json")
+        oc_release.write_manifest(self.repo / "dist", "example-co/brand", "1.1.0")
+        self.commit()
+        self.refused("the commit holds another dist/ than the working tree: manifest.json says example-co/brand 1.0.0",
+                     "--publish")
+
+    def test_a_changelog_that_git_ignores_does_not_count(self):
+        self.write(".gitignore", "CHANGELOG.md\n")
+        self.git("rm", "--quiet", "--cached", "CHANGELOG.md")
+        self.commit()
+        self.refused("CHANGELOG.md of the commit has no section ## [1.0.0]")
+
     def test_the_zip_holds_the_commit_and_not_what_the_gate_left(self):
         self.write(".gitignore", "__pycache__/\n")
         self.write("scripts/check", "#!/bin/sh\nmkdir -p dist/__pycache__ && echo x > dist/__pycache__/x.pyc\n")
