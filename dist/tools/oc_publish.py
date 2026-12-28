@@ -28,8 +28,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # __pycache__ would be a stray file of the release this tool lies in
 
-from oc_release import MANIFEST, deterministic_zip, verify
-from oc_tools import ArgumentParser, UsageError, changelog_section, is_version, read_json, utf8_output, write_text
+from oc_release import MANIFEST, deterministic_zip, verify  # noqa: E402
+from oc_tools import (  # noqa: E402
+    ArgumentParser, UsageError, changelog_section, is_version, read_json, utf8_output, write_text)
 
 FOLDER = "release"  # where the notes and the ZIP go; it ignores itself in Git
 # The gate runs without the tokens of gh and of a GitHub Actions job.

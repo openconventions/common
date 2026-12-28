@@ -182,6 +182,8 @@ class FilesTest(unittest.TestCase):
             with mock.patch.object(Path, "rename", failing), self.assertRaises(OSError):
                 oc_tools.replace_folder(fresh, out)
             self.assertEqual((out / "old").read_text(), "old\n")
+            oc_tools.write_text(out / "locked/file", "x\n")
+            (out / "locked").chmod(0o555)
             oc_tools.replace_folder(fresh, out)
             self.assertFalse((out / "old").exists())
             self.assertEqual([p.name for p in out.parent.iterdir()], ["dist"])

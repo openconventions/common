@@ -301,6 +301,8 @@ def verify(dist, include=(), exclude=(), root=""):
     if problems:
         return problems
 
+    if (dist / MANIFEST).exists() and not (dist / MANIFEST).is_file():  # reading a pipe would never end
+        return [f"no readable {MANIFEST}: it is no regular file"]
     try:
         manifest = json.loads((dist / MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -314,6 +316,9 @@ def verify(dist, include=(), exclude=(), root=""):
     links = sorted(p.relative_to(dist).as_posix() for p in dist.rglob("*") if p.is_symlink())
     if links:  # a release holds only files and folders; a link could lead anywhere
         return [f"{rel}: is a symbolic link; a release holds no links" for rel in links]
+    for path in sorted(dist.rglob("*")):
+        if not path.is_file() and not path.is_dir():
+            problems.append(f"{path.relative_to(dist).as_posix()}: is neither a file nor a folder")
     listed = manifest["files"]
     present = {p.relative_to(dist).as_posix() for p in _files(dist)}
     for rel in sorted(set(listed) - present):
@@ -453,6 +458,8 @@ def vendir_contents(vendir_file):
     folder), source (git, directory, …), url and ref (of a git source, else None), include and exclude
     (includePaths, excludePaths) and root (newRootPath); None when the file cannot be read or uses YAML
     beyond the plain block form of mappings, lists and one-line scalars that vendir.yml is written in."""
+    if not Path(vendir_file).is_file():  # reading a pipe would never end
+        return None
     try:
         text = Path(vendir_file).read_text(encoding="utf-8")
         lines = list(_yaml_lines(text))

@@ -181,6 +181,16 @@ class ReleaseTest(unittest.TestCase):
         link.symlink_to(self.dist)
         self.assertEqual(oc_release.verify(link), ["is a symbolic link; a release is a folder of its own"])
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "the system has no named pipes")
+    def test_a_pipe_is_a_problem_and_never_read(self):
+        self.build()
+        os.mkfifo(self.dist / "pipe")
+        self.assertEqual(oc_release.verify(self.dist), ["pipe: is neither a file nor a folder"])
+        (self.dist / "manifest.json").unlink()
+        os.mkfifo(self.dist / "manifest.json")
+        self.assertEqual(oc_release.verify(self.dist), ["no readable manifest.json: it is no regular file"])
+        self.assertIsNone(oc_release.vendir_contents(self.dist / "pipe"))
+
     def test_replace_problem(self):
         self.assertIsNone(oc_release.replace_problem(self.dist.parent / "new", "example-co/brand"))
         self.assertIn("holds no release", oc_release.replace_problem(self.dist, "example-co/brand"))

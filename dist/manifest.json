@@ -56,16 +56,16 @@
       "bytes": 9082
     },
     "tools/oc_publish.py": {
-      "sha256": "583b59785878566904691077931c785a3a001718c5a1d6285d686d9ade82efa4",
-      "bytes": 17792
+      "sha256": "4fd905dfe83d3947b81f1b6119cf89488858e35d8b7ad919008e36be30556428",
+      "bytes": 17827
     },
     "tools/oc_release.py": {
-      "sha256": "7ef35e68dc3461024371be16700da73efd05db458410e97b38a28d2e05413639",
-      "bytes": 27880
+      "sha256": "51ec6792a98bdbd1281d51c70ae9172e4d2af596d8fbbc9fa4c8137c2adf2ba4",
+      "bytes": 28339
     },
     "tools/oc_tools.py": {
-      "sha256": "40003863555295abbcdc9ee8611fb24c3eb250a75c2642a8ca7ee1b34d329fcc",
-      "bytes": 16955
+      "sha256": "0bb7a83415f3a99c5ae1f264ac96900cc9c176bc3b3d2b4aca6eaec9772a39f6",
+      "bytes": 17137
     }
   }
 }

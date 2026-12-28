@@ -233,6 +233,14 @@ def write_new(root, path, text, executable=False):
         path.chmod(0o755)
 
 
+def _remove(folder):
+    """Deletes a folder, also with folders in it that are write-protected."""
+    for path in [folder, *folder.rglob("*")]:
+        if path.is_dir() and not path.is_symlink():
+            path.chmod(0o755)
+    shutil.rmtree(folder)
+
+
 def replace_folder(fresh, out):
     """Replaces the folder out with a copy of the folder fresh; the caller checked with
     oc_release.replace_problem that out may go. The copy is made next to out first and then renamed, so
@@ -252,11 +260,10 @@ def replace_folder(fresh, out):
                 old.rename(out)  # when this fails too, the old release stays in beside
             raise
     except BaseException:
-        shutil.rmtree(new, ignore_errors=True)
         if not old.exists():
             shutil.rmtree(beside, ignore_errors=True)
         raise
-    shutil.rmtree(beside, ignore_errors=True)
+    _remove(beside)
 
 
 # TOML and REUSE.toml ----------------------------------------------------------------------------
