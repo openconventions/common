@@ -380,6 +380,13 @@ class PublishTest(unittest.TestCase):
         self.refused("the commit holds another dist/ than the working tree: manifest.json says example-co/brand 1.0.0",
                      "--publish")
 
+    def test_a_linked_changelog_is_named(self):
+        self.write("docs/CHANGELOG.md", CHANGELOG)
+        (self.repo / "CHANGELOG.md").unlink()
+        (self.repo / "CHANGELOG.md").symlink_to("docs/CHANGELOG.md")
+        self.commit()
+        self.refused("CHANGELOG.md is a symbolic link; put the file itself there")
+
     def test_a_changelog_that_git_ignores_does_not_count(self):
         self.write(".gitignore", "CHANGELOG.md\n")
         self.git("rm", "--quiet", "--cached", "CHANGELOG.md")

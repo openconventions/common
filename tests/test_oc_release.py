@@ -163,6 +163,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(oc_release.verify(self.dist), [])
         (self.dist / "SHA256SUMS").write_bytes(b"\xff\xfe")
         self.assertEqual(oc_release.verify(self.dist), ["SHA256SUMS: does not match the files of the release"])
+        (self.dist / "SHA256SUMS").write_bytes(sums.replace("\n", "\r\n").encode())
+        self.assertEqual(oc_release.verify(self.dist), [])
         for wrong in (sums + sums.splitlines()[0] + "\n", sums.partition("\n")[2], sums + "0\n"):
             (self.dist / "SHA256SUMS").write_text(wrong)
             self.assertEqual(oc_release.verify(self.dist), ["SHA256SUMS: does not match the files of the release"])
@@ -303,6 +305,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(match("**/" * 40 + "a", "/".join("b" * 30) + "/a"))
         with self.assertRaisesRegex(re.error, "too many alternatives"):
             match("{a,b}" * 40, "a")
+        with self.assertRaises(re.error):
+            match("{a,b}" * 2000, "a")
         for pattern in ("a{b", "a[b", "a[]", "a[-b]", "a[b-]", "a\\"):
             with self.assertRaises(re.error, msg=pattern):
                 match(pattern, "a")

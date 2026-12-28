@@ -191,6 +191,17 @@ class FilesTest(unittest.TestCase):
             with mock.patch.object(Path, "rename", interrupted), self.assertRaises(KeyboardInterrupt):
                 oc_tools.replace_folder(fresh, out)
             self.assertEqual((out / "old").read_text(), "old\n")
+
+            def interrupted_after(path, target):
+                rename(path, target)
+                if path.name == "new":
+                    raise KeyboardInterrupt
+
+            with mock.patch.object(Path, "rename", interrupted_after), self.assertRaises(KeyboardInterrupt):
+                oc_tools.replace_folder(fresh, out)
+            self.assertEqual(oc_tools.compare_trees(fresh, out), ([], [], []))
+            self.assertEqual([p.name for p in out.parent.iterdir()], ["dist"])
+            oc_tools.write_text(out / "old", "old\n")
             oc_tools.write_text(out / "locked/file", "x\n")
             (out / "locked").chmod(0o555)
             oc_tools.replace_folder(fresh, out)
@@ -268,6 +279,7 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(oc_tools.changelog_section(text, "1.0.0"), "(2026-05-01)\n\n```md\n## [0.9.0]\n```\n- x\n")
         self.assertEqual(oc_tools.changelog_section(text, "0.9.0"), "- y\n")
         text = "## 1.0.0\n- x\n  ```sh\n  never closed\n\n## 0.9.0\n- y\n"
+        self.assertEqual(oc_tools.changelog_section(text + "## 0.8.0\n```\n## z\n```\n", "0.9.0"), "- y\n")
         self.assertEqual(oc_tools.changelog_section(text, "0.9.0"), "- y\n")
 
 
