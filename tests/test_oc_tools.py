@@ -6,6 +6,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from jsonschema import Draft202012Validator
 
@@ -117,6 +118,96 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(oc_tools.compare_trees(self.root / "new", self.root / "none").missing,
                          ["changed", "only-new", "same"])
 
+    def test_compare_trees_follows_no_link_and_sees_a_lost_executable_bit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            want, have, outside = Path(tmp) / "want", Path(tmp) / "have", Path(tmp) / "outside"
+            for folder in (want, have, outside):
+                oc_tools.write_text(folder / "a/same", "same\n")
+                oc_tools.write_text(folder / "hook", "#!/bin/sh\n")
+            (want / "hook").chmod(0o755)
+            self.assertEqual(oc_tools.compare_trees(want, have), ([], [], ["hook"]))
+            (have / "hook").chmod(0o755)
+            self.assertEqual(oc_tools.compare_trees(want, have), ([], [], []))
+            (have / "a/same").unlink()
+            (have / "a/same").symlink_to(outside / "a/same")
+            (have / "folder").symlink_to(outside)
+            (have / "dead").symlink_to(outside / "none")
+            self.assertEqual(oc_tools.compare_trees(want, have), ([], ["dead", "folder"], ["a/same"]))
+
+    def test_nothing_is_written_through_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, outside = Path(tmp) / "root", Path(tmp) / "outside"
+            root.mkdir()
+            outside.mkdir()
+            oc_tools.write_new(root, "a/b.txt", "x\n")
+            oc_tools.write_new(root, root / "run", "#!/bin/sh\n", executable=True)
+            self.assertEqual((root / "a/b.txt").read_bytes(), b"x\n")
+            self.assertTrue((root / "run").stat().st_mode & 0o100)
+            with self.assertRaises(FileExistsError):
+                oc_tools.write_new(root, "a/b.txt", "y\n")
+            (root / "src").symlink_to(outside)
+            (root / "dangling").symlink_to(outside / "new")
+            with self.assertRaisesRegex(OSError, "src is a symbolic link"):
+                oc_tools.write_new(root, "src/deep/c.txt", "x\n")
+            with self.assertRaises(FileExistsError):
+                oc_tools.write_new(root, "dangling", "x\n")
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertIsNone(oc_tools.link_below(root, root / "a/b.txt"))
+            self.assertEqual(oc_tools.link_below(root, "src/x"), root / "src")
+            for path in ("../outside/x", outside / "x", root / "../outside/x"):
+                with self.assertRaises(ValueError):
+                    oc_tools.link_below(root, path)
+            link = Path(tmp) / "link"
+            link.symlink_to(root)  # the folder the user names may be a link itself
+            self.assertIsNone(oc_tools.link_below(link, link / "a/b.txt"))
+
+    def test_replace_folder_leaves_the_old_release_when_it_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fresh, out = Path(tmp) / "fresh", Path(tmp) / "below/dist"
+            oc_tools.write_text(fresh / "sub/new", "new\n")
+            oc_tools.replace_folder(fresh, out)
+            self.assertEqual(oc_tools.compare_trees(fresh, out), ([], [], []))
+            oc_tools.write_text(out / "old", "old\n")
+            with mock.patch.object(oc_tools.shutil, "copytree", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    oc_tools.replace_folder(fresh, out)
+            self.assertEqual((out / "old").read_text(), "old\n")
+            rename = Path.rename
+
+            def failing(path, target):
+                if path.name == "new":
+                    raise OSError("busy")
+                return rename(path, target)
+
+            with mock.patch.object(Path, "rename", failing), self.assertRaises(OSError):
+                oc_tools.replace_folder(fresh, out)
+            self.assertEqual((out / "old").read_text(), "old\n")
+
+            def interrupted(path, target):
+                if path.name == "new":
+                    raise KeyboardInterrupt
+                return rename(path, target)
+
+            with mock.patch.object(Path, "rename", interrupted), self.assertRaises(KeyboardInterrupt):
+                oc_tools.replace_folder(fresh, out)
+            self.assertEqual((out / "old").read_text(), "old\n")
+
+            def interrupted_after(path, target):
+                rename(path, target)
+                if path.name == "new":
+                    raise KeyboardInterrupt
+
+            with mock.patch.object(Path, "rename", interrupted_after), self.assertRaises(KeyboardInterrupt):
+                oc_tools.replace_folder(fresh, out)
+            self.assertEqual(oc_tools.compare_trees(fresh, out), ([], [], []))
+            self.assertEqual([p.name for p in out.parent.iterdir()], ["dist"])
+            oc_tools.write_text(out / "old", "old\n")
+            oc_tools.write_text(out / "locked/file", "x\n")
+            (out / "locked").chmod(0o555)
+            oc_tools.replace_folder(fresh, out)
+            self.assertFalse((out / "old").exists())
+            self.assertEqual([p.name for p in out.parent.iterdir()], ["dist"])
+
     def test_holds_placeholder(self):
         path = self.root / "LICENSES/MIT.txt"
         self.assertFalse(oc_tools.holds_placeholder(path, "PLACEHOLDER"))
@@ -130,6 +221,11 @@ class TomlTest(unittest.TestCase):
         self.assertEqual(oc_tools.toml_string('a "b"\n'), '"a \\"b\\"\\n"')
         self.assertEqual(oc_tools.toml_string("Bäckerei"), '"Bäckerei"')
         self.assertEqual(oc_tools.toml_string("Bäckerei", ascii=True), '"B\\u00e4ckerei"')
+        for text in ("🎨 \x7f \x01 ü \\ \"", "\uffff", "\U0010ffff"):
+            for ascii in (False, True):
+                written = oc_tools.toml_string(text, ascii)
+                self.assertEqual(tomllib.loads(f"x = {written}")["x"], text)
+                self.assertTrue(not ascii or written.isascii())
         self.assertEqual(oc_tools.toml_value([True, 3, "x", ("y",)]), '[true, 3, "x", ["y"]]')
         self.assertEqual(oc_tools.toml_value([]), "[]")
 
@@ -179,6 +275,12 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(oc_tools.changelog_section("## 2.0.0\n", "2.0.0"), "")
         self.assertIsNone(oc_tools.changelog_section(text, "1.0"))
         self.assertIsNone(oc_tools.changelog_section(text, "1.1.0-rc.1"))
+        text = "## [1.0.0](https://example.com/v1.0.0) (2026-05-01)\n\n```md\n## [0.9.0]\n```\n- x\n## 0.9.0\n- y\n"
+        self.assertEqual(oc_tools.changelog_section(text, "1.0.0"), "(2026-05-01)\n\n```md\n## [0.9.0]\n```\n- x\n")
+        self.assertEqual(oc_tools.changelog_section(text, "0.9.0"), "- y\n")
+        text = "## 1.0.0\n- x\n  ```sh\n  never closed\n\n## 0.9.0\n- y\n"
+        self.assertEqual(oc_tools.changelog_section(text + "## 0.8.0\n```\n## z\n```\n", "0.9.0"), "- y\n")
+        self.assertEqual(oc_tools.changelog_section(text, "0.9.0"), "- y\n")
 
 
 class LicenceTest(unittest.TestCase):

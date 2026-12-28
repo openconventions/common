@@ -22,6 +22,8 @@ Tools come from the Nix dev shell (`nix develop` or direnv).
   Green before every commit.
 - `scripts/build` – rebuilds `dist/`, the release the bases vendor. Run it after changing
   `schemas/`, `spec/`, `docs/`, `tools/`, `VERSION` or `CHANGELOG.md`, and commit the result.
+- `scripts/release` – makes the release of the version in `VERSION` after the gate; `--dry-run`
+  tries it, and only `--publish` pushes the tag and publishes.
 
 ## Hard rules
 

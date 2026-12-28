@@ -1,11 +1,13 @@
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from jsonschema import Draft202012Validator
@@ -141,6 +143,73 @@ class ReleaseTest(unittest.TestCase):
             errors = list(Draft202012Validator(schema).iter_errors({**manifest, **field}))
             self.assertTrue(errors, field)
 
+    def test_the_order_of_files_does_not_depend_on_the_system(self):
+        (self.dist / "LICENSES").mkdir()
+        (self.dist / "LICENSES/X.txt").write_text("x\n")
+        self.build()
+        sums = (self.dist / "SHA256SUMS").read_text()
+        self.assertEqual([line[66:] for line in sums.splitlines()],
+                         ["LICENSES/X.txt", "hook", "logo/a-2.png", "logo/a.svg", "manifest.json"])
+        archive = oc_release.deterministic_zip(self.dist, Path(self.tmp.name) / "a.zip", "x").read_bytes()
+        with mock.patch.object(Path, "__lt__", lambda a, b: PureWindowsPath(a) < PureWindowsPath(b)):
+            self.assertLess(self.dist / "hook", self.dist / "LICENSES")  # as on Windows
+            self.assertEqual(oc_release.verify(self.dist), [])
+            self.build()
+            again = oc_release.deterministic_zip(self.dist, Path(self.tmp.name) / "b.zip", "x").read_bytes()
+        self.assertEqual((self.dist / "SHA256SUMS").read_text(), sums)
+        self.assertEqual(again, archive)
+        # A list in another order, as an earlier version wrote it on Windows, is right too.
+        (self.dist / "SHA256SUMS").write_text("\n".join(reversed(sums.splitlines())) + "\n")
+        self.assertEqual(oc_release.verify(self.dist), [])
+        (self.dist / "SHA256SUMS").write_bytes(b"\xff\xfe")
+        self.assertEqual(oc_release.verify(self.dist), ["SHA256SUMS: does not match the files of the release"])
+        (self.dist / "SHA256SUMS").write_bytes(sums.replace("\n", "\r\n").encode())
+        self.assertEqual(oc_release.verify(self.dist), [])
+        for wrong in (sums + sums.splitlines()[0] + "\n", sums.partition("\n")[2], sums + "0\n"):
+            (self.dist / "SHA256SUMS").write_text(wrong)
+            self.assertEqual(oc_release.verify(self.dist), ["SHA256SUMS: does not match the files of the release"])
+
+    def test_verify_reports_what_the_schema_requires(self):
+        self.build()
+        (self.dist / "SHA256SUMS").unlink()
+        manifest = json.loads((self.dist / "manifest.json").read_text())
+        del manifest["name"], manifest["files"]["hook"]["bytes"]
+        manifest["version"] = "1.0"
+        (self.dist / "manifest.json").write_text(json.dumps(manifest))
+        self.assertEqual(oc_release.verify(self.dist), ["manifest.json has no name", "manifest.json has no version X.Y.Z",
+                                                        "hook: the manifest entry has no bytes"])
+
+    def test_verify_refuses_a_folder_that_is_a_link(self):
+        self.build()
+        link = Path(self.tmp.name) / "link"
+        link.symlink_to(self.dist)
+        self.assertEqual(oc_release.verify(link), ["is a symbolic link; a release is a folder of its own"])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "the system has no named pipes")
+    def test_a_pipe_is_a_problem_and_never_read(self):
+        self.build()
+        os.mkfifo(self.dist / "pipe")
+        self.assertEqual(oc_release.verify(self.dist), ["pipe: is neither a file nor a folder"])
+        (self.dist / "manifest.json").unlink()
+        os.mkfifo(self.dist / "manifest.json")
+        self.assertEqual(oc_release.verify(self.dist), ["no readable manifest.json: it is no regular file"])
+        vendir = self.write_vendir(self.VENDIR)
+        (self.dist / "manifest.json").unlink()
+        (self.dist / "manifest.json").symlink_to(self.dist / "pipe")
+        self.assertEqual(oc_release.verify(self.dist), ["no readable manifest.json: it is no regular file"])
+        self.assertIsNone(oc_release.vendir_ref_problem(vendir, self.dist))
+        self.assertEqual(oc_release.advice(self.dist), [])
+        self.assertIn("holds no release", oc_release.replace_problem(self.dist, "example-co/brand"))
+        self.assertIsNone(oc_release.vendir_contents(self.dist / "pipe"))
+
+    def test_deep_nesting_is_a_problem_and_no_crash(self):
+        self.build()
+        (self.dist / "manifest.json").write_text("[" * 100000)
+        self.assertEqual(len(oc_release.verify(self.dist)), 1)
+        self.assertIn("no readable manifest.json", oc_release.verify(self.dist)[0])
+        nested = "".join("  " * depth + "a:\n" for depth in range(3000))
+        self.assertIsNone(oc_release.vendir_contents(self.write_vendir(nested)))
+
     def test_replace_problem(self):
         self.assertIsNone(oc_release.replace_problem(self.dist.parent / "new", "example-co/brand"))
         self.assertIn("holds no release", oc_release.replace_problem(self.dist, "example-co/brand"))
@@ -218,8 +287,29 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(match("dist/**/a.svg", "dist/a.svg"))
         self.assertTrue(match("dist/{manifest.json,LICENSES/**}", "dist/LICENSES/CC0-1.0.txt"))
         self.assertTrue(match("dist/a-[0-9].png", "dist/a-2.png"))
-        self.assertFalse(match("dist/a-[!0-9].png", "dist/a-2.png"))
+        self.assertFalse(match("dist/a-[^0-9].png", "dist/a-2.png"))
+        self.assertTrue(match("dist/a-[!0-9].png", "dist/a-2.png"))  # only ^ negates in doublestar 1
         self.assertFalse(match("dist/a?svg", "dist/a/svg"))
+        self.assertFalse(match("dist/a[^b]svg", "dist/a/svg"))
+        self.assertFalse(match("dist/**.svg", "dist/logo/a.svg"))  # ** spans folders only as a whole part
+        self.assertTrue(match("dist/**.svg", "dist/a.svg"))
+        self.assertTrue(match("dist/**", "dist/a/b"))
+        self.assertFalse(match("dist/**", "dist"))
+        self.assertTrue(match("dist/\\*", "dist/*") and not match("dist/\\*", "dist/a"))
+        for path, found in (("a.png", True), ("a.svg", True), ("a.webp", True), ("a.pdf", False)):
+            self.assertEqual(match("*.{png,{svg,webp}}", path), found, path)
+        for pattern in ("./dist/**/*", "/dist/**", "dist//a.svg", "dist/**/"):  # vendir joins it to a folder
+            self.assertTrue(match(pattern, "dist/a.svg"), pattern)
+        self.assertFalse(match("dist/{**/*.svg,x}", "dist/a/b/c.svg"))  # out of braces, ** is a *
+        self.assertTrue(match("dist/{**/*.svg,x}", "dist/a/c.svg"))
+        self.assertTrue(match("**/" * 40 + "a", "/".join("b" * 30) + "/a"))
+        with self.assertRaisesRegex(re.error, "too many alternatives"):
+            match("{a,b}" * 40, "a")
+        with self.assertRaises(re.error):
+            match("{a,b}" * 2000, "a")
+        for pattern in ("a{b", "a[b", "a[]", "a[-b]", "a[b-]", "a\\"):
+            with self.assertRaises(re.error, msg=pattern):
+                match(pattern, "a")
 
     def subset(self, keep):
         """The release with only the files keep (and the manifest) left, as includePaths would vendor it."""
@@ -254,7 +344,7 @@ class ReleaseTest(unittest.TestCase):
     def test_a_pattern_that_is_not_valid_is_a_problem(self):
         self.subset({"logo/a.svg"})
         self.assertEqual(oc_release.verify(self.dist, ["dist/[z-a].svg"], root="dist"),
-                         ["the pattern 'dist/[z-a].svg' is not valid: bad character range z-a at position 6"])
+                         ["the pattern 'dist/[z-a].svg' is not valid: bad character range z-a at position 5"])
         self.assertTrue(oc_release.verify(self.dist, exclude=["[]a]"])[0].startswith("the pattern '[]a]' is not valid"))
         vendir = self.write_vendir(self.VENDIR.replace("dist/logo/*.svg", "dist/logo/[z-a]"))
         code, out, _ = self.cli("verify", "--vendir", vendir, self.dist)
@@ -300,6 +390,23 @@ directories:
         lists = self.VENDIR.replace("        newRootPath: dist\n", "        legalPaths: []\n        newRootPath: dist\n")
         self.assertEqual(oc_release.vendir_contents(self.write_vendir(lists)), contents)
 
+    def test_yaml_scalars_and_comments(self):
+        text = ("directories:\n  - path: external\n    contents:\n      - path: it's # note\n        includePaths: null\n"
+                "        excludePaths: ~\n        newRootPath: 'a # b' # note\n"
+                "      - path: \"x \\\" # y\"\t# note\n        includePaths:\n          - 'it''s # x' # note\n          - a#b\n")
+        contents = oc_release.vendir_contents(self.write_vendir(text))
+        self.assertEqual([(c["folder"], c["include"], c["exclude"], c["root"]) for c in contents],
+                         [("external/it's", [], [], "a # b"), ('external/x " # y', ["it's # x", "a#b"], [], "")])
+
+    def test_a_comment_right_after_a_key_is_no_value(self):
+        text = self.VENDIR.replace("git:", "git: # the source").replace("includePaths:", "includePaths: # only the logo")
+        text = text.replace("directories:", "directories: # all").replace("newRootPath: dist", "newRootPath: # none")
+        contents = oc_release.vendir_contents(self.write_vendir(text))
+        self.assertEqual((contents[0]["ref"], contents[0]["include"], contents[0]["root"]),
+                         ("v1.0.0", ["dist/manifest.json", "dist/logo/*.svg"], ""))
+        lists = "directories:\n- # one\n  path: external\n  contents:\n  - path: brand # two\n    git:\n      ref: v1.0.0\n"
+        self.assertEqual(oc_release.vendir_contents(self.write_vendir(lists))[0]["folder"], "external/brand")
+
     def test_a_tag_without_vendir_sync_is_a_problem(self):
         self.build()
         whole = self.VENDIR.replace("        includePaths:\n          - dist/manifest.json\n"
@@ -339,6 +446,20 @@ directories:
         code, out, _ = self.cli("verify", "--vendir", Path(self.tmp.name) / "none.yml", self.dist)
         self.assertEqual(code, 1)
         self.assertIn("none.yml: does not exist", out)
+        renamed = self.VENDIR.replace("- path: dist #", "- path: renamed #")
+        code, out, _ = self.cli("verify", "--vendir", self.write_vendir(renamed), self.dist)
+        self.assertEqual(code, 0)
+        self.assertIn("vendir.yml names no such folder, so its version is not compared with a tag", out)
+
+    def test_a_file_that_cannot_be_read_ends_with_2(self):
+        self.build()
+        (self.dist / "logo/a.svg").chmod(0)
+        if os.access(self.dist / "logo/a.svg", os.R_OK):
+            self.skipTest("this user reads every file")
+        code, out, err = self.cli("verify", self.dist)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("a.svg: Permission denied", err)
+        self.assertNotIn("Traceback", err)
 
     def test_zip_is_deterministic_and_contains_exactly_dist(self):
         self.build()
@@ -350,6 +471,27 @@ directories:
             f"example/{p.relative_to(self.dist).as_posix()}" for p in self.dist.rglob("*") if p.is_file()
         )
         self.assertEqual(names, expected)
+        entries = {info.filename: info for info in zipfile.ZipFile(first).infolist()}
+        self.assertEqual({info.date_time for info in entries.values()}, {(1980, 1, 1, 0, 0, 0)})
+        self.assertEqual({info.create_system for info in entries.values()}, {3})
+        self.assertEqual((entries["example/hook"].external_attr >> 16, entries["example/logo/a.svg"].external_attr >> 16),
+                         (0o755, 0o644))
+
+    def test_the_command_zip_packs_only_a_release_that_verifies(self):
+        self.build()
+        out = Path(self.tmp.name) / "a.zip"
+        self.assertEqual(self.cli("zip", self.dist, out, "example")[:2], (0, f"{out}\n"))
+        code, _, err = self.cli("zip", self.dist, self.dist / "a.zip", "example")
+        self.assertEqual(code, 1)
+        self.assertIn("would lie in the release", err)
+        self.assertFalse((self.dist / "a.zip").exists())
+        (self.dist / "stray").write_text("x")
+        code, _, err = self.cli("zip", self.dist, Path(self.tmp.name) / "b.zip", "example")
+        self.assertEqual((code, (Path(self.tmp.name) / "b.zip").exists()), (1, False))
+        self.assertIn("stray: present but not listed", err)
+        code, _, err = self.cli("zip", Path(self.tmp.name) / "none", out, "example")
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", err)
 
 
 if __name__ == "__main__":
