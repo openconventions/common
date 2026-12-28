@@ -50,6 +50,10 @@ elif args[1] == "create":
     data["release"] = {{"assets": [asset(args[3])], "isDraft": False}}
     data["title"], data["notes"] = args[args.index("--title") + 1], Path(args[args.index("--notes-file") + 1]).read_text()
 elif args[1] == "upload":
+    kept = [a for a in data["release"]["assets"] if a["name"] != asset(args[3])["name"]]
+    if len(kept) < len(data["release"]["assets"]) and "--clobber" not in args:
+        sys.exit("asset under the same name already exists")
+    data["release"]["assets"] = kept
     data["release"]["assets"].append(asset(args[3]))
 elif args[1] == "edit":
     data["release"]["isDraft"] = False
@@ -73,6 +77,14 @@ class NotesTest(unittest.TestCase):
         self.assertIsNone(oc_publish.notes_of("## [1.0.0] - 2026-05-01\n\n## [0.9.0]\n- x\n", "1.0.0"))
         self.assertIsNone(oc_publish.notes_of(CHANGELOG, "1.1.0"))
 
+    def test_links_defined_at_the_end_of_the_file_come_along(self):
+        text = ("## [1.1.0](https://example.com/v1.1.0) (2026-05-01)\n\n- see [Docs] and [text][api]\n\n"
+                "```\n## no heading\n```\n\n## [1.0.0]\n- y\n\n[docs]: https://example.com/docs\n"
+                "[api]: https://example.com/api\n[other]: https://example.com/other\n[1.1.0]: https://example.com/v1.1.0\n")
+        self.assertEqual(oc_publish.notes_of(text, "1.1.0"),
+                         "- see [Docs] and [text][api]\n\n```\n## no heading\n```\n\n[docs]: https://example.com/docs\n"
+                         "[api]: https://example.com/api")
+
 
 @unittest.skipIf(os.name == "nt", "the stand-ins for gh and gpg are scripts")
 class PublishTest(unittest.TestCase):
@@ -88,6 +100,7 @@ class PublishTest(unittest.TestCase):
             (programs / name).chmod(0o755)
         self.env = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "GITHUB_", "GH_"))}
         self.env.update(PATH=f"{programs}{os.pathsep}{os.environ['PATH']}", GH_STATE=str(self.state), GH_TOKEN="x", SSH_ROOT=str(self.tmp),
+                        GIT_SSH=str(programs / "ssh"),  # a Git with a built-in path of ssh does not search PATH
                         GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
         (self.tmp / "gitconfig").write_text(
             "[user]\n\tname = Example\n\temail = dev@example.com\n\tsigningkey = x\n[gpg]\n\tprogram = "
@@ -160,19 +173,19 @@ class PublishTest(unittest.TestCase):
         code, out = self.publish("--publish", "--title", "Example Co")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.tags(self.origin), "v1.0.0")
-        self.assertEqual((self.gh()["log"], self.gh()["title"]), (["view", "create"], "Example Co v1.0.0"))
+        self.assertEqual((self.gh()["log"], self.gh()["title"]), (["view", "view", "create"], "Example Co v1.0.0"))
         self.assertTrue(self.gh()["notes"].startswith("First release"))
         self.assertEqual(self.gh()["repo"], "github.com/example-co/brand")
         code, out = self.publish("--publish")
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.gh()["log"], ["view", "create", "view"])
+        self.assertEqual(self.gh()["log"], ["view", "view", "create", "view", "view"])
 
     def test_a_broken_run_is_completed(self):
         self.publish()  # the tag exists, nothing is pushed
         self.state.write_text(json.dumps({"log": [], "release": {"assets": [], "isDraft": True}}))
         code, out = self.publish("--publish")
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.gh()["log"], ["view", "upload", "edit"])
+        self.assertEqual(self.gh()["log"], ["view", "view", "upload", "edit"])
         self.assertFalse(self.gh()["release"]["isDraft"])
 
     def test_a_published_file_is_never_replaced(self):
@@ -182,7 +195,43 @@ class PublishTest(unittest.TestCase):
         code, out = self.publish("--publish")
         self.assertEqual(code, 1)
         self.assertIn("never replaced", out)
-        self.assertEqual(self.gh()["log"], ["view"])
+        self.assertEqual(self.gh()["log"], ["view", "view"])
+
+    def test_a_draft_with_a_broken_upload_is_completed(self):
+        name = "example-co-brand-v1.0.0.zip"
+        self.state.write_text(json.dumps({"log": [], "release": {"assets": [{"name": name, "digest": None}],
+                                                                 "isDraft": True}}))
+        code, out = self.publish("--publish")
+        self.assertEqual(code, 0, out)
+        release = self.gh()["release"]
+        self.assertFalse(release["isDraft"])
+        self.assertEqual([asset["name"] for asset in release["assets"]], [name])
+        self.assertTrue(release["assets"][0]["digest"].startswith("sha256:"))
+
+    def test_what_another_run_published_during_the_gate_counts(self):
+        self.assertEqual(self.publish("--publish")[0], 0)
+        release = self.state.read_text()
+        self.state.write_text(json.dumps({"log": [], "release": None}))
+        published = self.tmp / "published.json"
+        published.write_text(release)
+        code, out = self.publish("--publish", "--gate", f"cp {published} {self.state}")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.gh()["log"].count("create"), 1)
+
+    def test_the_tag_marks_the_commit_that_was_checked(self):
+        checked = self.git("rev-parse", "HEAD")
+        self.refused("HEAD moved while the check gate ran", "--publish", "--gate", "git commit -q --allow-empty -m x")
+        self.assertEqual((self.tags(self.repo), self.tags(self.origin)), ("", ""))
+        self.git("reset", "--quiet", "--hard", checked)
+        self.assertEqual(self.publish("--publish")[0], 0)
+        self.assertEqual(self.git("rev-parse", "v1.0.0^{commit}"), checked)
+
+    def test_a_tag_with_the_name_of_the_main_branch_proves_nothing(self):
+        self.git("commit", "--quiet", "--allow-empty", "-m", "not merged")
+        self.git("tag", "main")
+        self.git("push", "--quiet", "origin", "refs/tags/main")
+        self.git("tag", "--delete", "main")
+        self.refused("HEAD is not on main of origin", "--publish")
 
     def refused(self, text, *args, **env):
         code, out = self.publish(*args, **env)
@@ -299,11 +348,61 @@ class PublishTest(unittest.TestCase):
         self.commit()
         self.refused("1 file(s) of dist/ are not in the commit, such as dist/build/notes.txt")
 
+    def test_line_endings_that_git_converts_are_refused(self):
+        self.write(".gitattributes", "* text=auto eol=lf\n")
+        (self.repo / "dist/OFL.txt").write_bytes(b"licence\r\n")
+        oc_release.write_manifest(self.repo / "dist", "example-co/brand", "1.0.0")
+        self.commit()
+        self.assertEqual((oc_release.verify(self.repo / "dist"), self.git("status", "--porcelain")), ([], ""))
+        self.refused("the commit holds another dist/ than the working tree: OFL.txt: ", "--publish")
+        self.write(".gitattributes", "* text=auto eol=lf\ndist/** -text\n")
+        self.git("add", "--renormalize", "dist")
+        self.commit()
+        code, out = self.publish("--publish")
+        self.assertEqual(code, 0, out)
+
+    def test_an_executable_bit_that_git_does_not_record_is_refused(self):
+        self.git("config", "core.fileMode", "false")
+        self.write("dist/hook", "#!/bin/sh\n").chmod(0o755)
+        oc_release.write_manifest(self.repo / "dist", "example-co/brand", "1.0.0", executable=["hook"])
+        self.commit()
+        self.refused("hook: must be executable", "--publish")
+        self.git("update-index", "--chmod=+x", "dist/hook")
+        self.git("commit", "--quiet", "-m", "fix: x")
+        self.assertEqual(self.publish("--dry-run")[0], 0)
+
+    def test_the_zip_holds_the_commit_and_not_what_the_gate_left(self):
+        self.write(".gitignore", "__pycache__/\n")
+        self.write("scripts/check", "#!/bin/sh\nmkdir -p dist/__pycache__ && echo x > dist/__pycache__/x.pyc\n")
+        self.commit()
+        code, out = self.publish("--publish")
+        self.assertEqual(code, 0, out)
+        with zipfile.ZipFile(self.repo / "release/example-co-brand-v1.0.0.zip") as archive:
+            self.assertEqual(archive.namelist(), ["example-co-brand-v1.0.0/logo.svg", "example-co-brand-v1.0.0/manifest.json"])
+
+    def test_untracked_files_count_whatever_git_is_set_to_show(self):
+        self.git("config", "status.showUntrackedFiles", "no")
+        self.write("new.txt", "x")
+        self.refused("uncommitted changes")
+
+    def test_the_gate_sees_no_token_of_the_job(self):
+        code, out = self.publish("--dry-run", "--gate", "env", **{name: "hidden-value" for name in oc_publish.TOKENS})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("hidden-value", out)
+
+    def test_a_manifest_without_version_is_refused_without_a_traceback(self):
+        manifest = json.loads((self.repo / "dist/manifest.json").read_text())
+        del manifest["version"]
+        self.write("dist/manifest.json", json.dumps(manifest))
+        self.commit()
+        self.refused("manifest.json has no version X.Y.Z")
+
     def test_an_own_gitignore_in_release_stays(self):
         self.write("release/.gitignore", "*.zip\n*.md\n")
         self.commit()
-        code, out = self.publish("--dry-run")
-        self.assertEqual(code, 0, out)
+        for _ in range(2):  # the notes it does not name are no uncommitted change of the next run
+            code, out = self.publish("--dry-run")
+            self.assertEqual(code, 0, out)
         self.assertEqual((self.repo / "release/.gitignore").read_text(), "*.zip\n*.md\n")
 
     def test_a_wrong_command_line(self):
